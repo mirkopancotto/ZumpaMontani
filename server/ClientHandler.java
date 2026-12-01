@@ -1,0 +1,90 @@
+package server;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.Socket;
+
+import Model.Player;
+
+public class ClientHandler extends Thread {
+
+    private Socket socket;
+    private int ID;
+    private BufferedReader in;
+    private BufferedWriter out;
+    private Lobby lobby;
+
+
+    public ClientHandler(Socket socket,int ID, Lobby lobby) {
+        this.socket = socket;
+        this.ID=ID;
+        this.lobby=lobby;
+    }
+
+    public synchronized void send(String messaggio){
+        try{
+            out.write(messaggio);
+            out.newLine();
+            out.flush();
+        }catch(IOException e){
+            System.out.println("Errore invio messaggio a: " + this.ID);
+        }
+    }
+
+
+    @Override
+    public void run() {
+
+        try {
+
+            in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+            out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream()));
+
+            out.write("Connessione stabilita con l'ID " + this.ID + "\n");
+            out.flush();
+            lobby.addPlayer(new Player(ID));
+
+            String messaggio;
+
+            while ((messaggio = in.readLine()) != null) {
+                switch(messaggio){
+                    case "GET_ROOMS":
+                        //TODO restituisce tutte le stanze create
+                        send("Stanza finta, coglione!");    
+                    break;
+
+                    case "GET_ID":
+                        send("ID: "+ID);
+                    break;
+
+                    default:
+                        send("Error: unknown command");
+                    break;
+                }
+            }
+
+        } catch (IOException e) {
+            System.out.println("Error client " + ID + "\n");
+
+        } finally {
+            System.out.println("Client " + this.ID + " disconnesso\n");
+            //TODO rimozione del client dalla lista clients
+            if(){
+                System.out.println("Error: client not found");
+            }
+            
+            if(!lobby.removePlayer(ID)){
+                System.out.println("Error: player not found");
+            }
+
+            try {
+                socket.close();
+            } catch (IOException e) {
+                System.out.println("Errore chiusura socket\n");
+            }
+        }
+    }
+}
