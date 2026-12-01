@@ -16,7 +16,7 @@ public class Server {
         }
     }
 
-    public synchronized boolean removeClient(ClientHandler client){
+    public static synchronized boolean removeClient(ClientHandler client){
         return clients.remove(client);
     }
 
