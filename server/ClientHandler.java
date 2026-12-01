@@ -87,7 +87,7 @@ public class ClientHandler extends Thread {
                         lobby.addRoom(room);
                         send("Room created with pin: " + parts[1]);
                     break;
-
+                    
                     default:
                         send("Error: unknown command");
                     break;
