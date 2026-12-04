@@ -10,10 +10,12 @@ public class Room{
 
     private Player host;
     private List<Player> players;
+    private Game game;
 
     private int pin;
     private int maxPlayers;
     private int initialLives;
+    private boolean gameStarted=false;
 
     public Room(Player host,int pin, int maxPlayers,int initialLives){
         this.host=host;
@@ -41,7 +43,7 @@ public class Room{
         return this.host;
     }
 
-    public List <Player> getPlayers(){
+    public synchronized List <Player> getPlayers(){
         return new ArrayList<>(players);
     }
 
@@ -57,11 +59,38 @@ public class Room{
         return this.initialLives;
     }
 
+    public synchronized boolean isGameStarted(){
+        return gameStarted;
+    }
+
+    public synchronized boolean startGame(int requesterID){
+        if(gameStarted || requesterID!=host.getID() || players.size()<2){
+            return false;
+        }
+        game=new Game(players,initialLives);
+        game.dealCards();
+        gameStarted=true;
+        return true;
+    }
+
     private boolean isValidMaxPlayers(int maxplayers){
         return maxplayers >= 2 && maxplayers <= 30;
     }
 
     private boolean isValidInitialLives(int initiallives){
         return initiallives>= 1 && initiallives <= 5;
+    }
+
+    public synchronized boolean addPlayer(Player player){
+        if(players.size()>=maxPlayers || players.contains(player) || gameStarted){
+            return false;
+        }else{
+            players.add(player);
+            return true;
+        }
+    }
+
+    public synchronized boolean removePlayer(int ID){
+        return players.removeIf(player->player.getID()==ID);
     }
 }
