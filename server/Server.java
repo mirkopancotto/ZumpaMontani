@@ -6,18 +6,36 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 
+import Model.Room;
+import Model.Player;
+
 public class Server {
     private static final int PORT = 5000;
     private static List<ClientHandler> clients = new ArrayList<>();
 
-    public static void broadcast(String messaggio){
+    public static synchronized void broadcast(String messaggio){
         for(ClientHandler client : clients){
             client.send(messaggio);
         }
     }
 
+    public static synchronized void broadcastToRoom(Room room, String messaggio){
+        for(ClientHandler client : clients){
+            for(Player p:room.getPlayers()){
+                if(client.getID()==p.getID()){
+                    client.send(messaggio);
+                    break;
+                }
+            }
+        }
+    }
+
     public static synchronized boolean removeClient(ClientHandler client){
         return clients.remove(client);
+    }
+
+    public static synchronized boolean addClient(ClientHandler client){
+        return clients.add(client);
     }
 
     public static void main(String[] args) {
@@ -32,7 +50,7 @@ public class Server {
 
                 System.out.println("Client " + clientID + " connesso");
                 ClientHandler client = new ClientHandler(socket,clientID,lobby);
-                clients.add(client);
+                Server.addClient(client);
                 clientID++;
 
                 client.start();

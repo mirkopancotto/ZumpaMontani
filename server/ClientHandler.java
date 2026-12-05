@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
+import java.util.ArrayList;
+import java.util.List;
 
 import Model.Player;
 import Model.Room;
@@ -46,7 +48,7 @@ public class ClientHandler extends Thread {
     public void run() {
 
         try {
-
+            //TODO add timeoutkick: after 3 times a player is AFK set him to spectator (default choice: cardValue<4 -> CHANGE)
             in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
             out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream()));
 
@@ -186,7 +188,12 @@ public class ClientHandler extends Thread {
                         if(!room.startGame(ID)){
                             send("Error: can't start the game");
                         }else{
-                            send("game started");
+                            for(Player p:room.getPlayers()){
+                                if(p.isDealer()){
+                                    Server.broadcastToRoom(room, "Game started with dealer: " + p.getID());
+                                    break;
+                                }
+                            }
                         }
                     break;
                     }
@@ -210,15 +217,84 @@ public class ClientHandler extends Thread {
                     break;
                     }
 
+                    case "STAY":{
+                        if (parts.length != 1) {
+                            send("Error: use GET_CARD without parameters");
+                            break;
+                        }
+                        
+                        Player player = lobby.getPlayer(ID);
+                        Room room = lobby.getRoomOfPlayer(ID);
+
+                        if (player == null || room == null || !room.isGameStarted() || player.getCard() == null) {
+                            send("Error: no card available");
+                            break;
+                        }
+                        if(!room.isTurn(ID)){
+                            send("Error: is not your turn");
+                            break;
+                        }
+                        boolean wasDealer = player.isDealer();
+                        List<Player> participants = room.getPlayers();
+                        List<Integer> previousLives = snapshotLives(participants);
+                        if(!room.stay()){
+                            send("Error: can't stay");
+                            break;
+                        }
+                        send("Stayed");
+                        if(wasDealer){
+                            broadcastHandResult(room, participants, previousLives);
+                        }
+                    break;
+                    }
+
+                    case "HIT":{
+                        if (parts.length != 1) {
+                            send("Error: use HIT without parameters");
+                            break;
+                        }
+
+                        Player player = lobby.getPlayer(ID);
+                        Room room = lobby.getRoomOfPlayer(ID);
+
+                        if (player == null || room == null || !room.isGameStarted() || player.getCard() == null) {
+                            send("Error: no card to change");
+                            break;
+                        }
+                        if(!room.isTurn(ID)){
+                            send("Error: is not your turn");
+                            break;
+                        }
+                        boolean isDealer=player.isDealer();
+                        List<Player> participants = room.getPlayers();
+                        List<Integer> previousLives = snapshotLives(participants);
+                        String result=room.change();
+                        if(result==null){
+                            send("Error: you can't change the card");     
+                        }else if(result.equals("SWAPPED")){
+                            send("Changed with card: " + player.getCard().toString());
+                        }else if(result.equals("SWAPPED_DECK")&&isDealer){
+                            send("Changed with card: " + player.getCard().toString());
+                            room.finishHand();
+                            broadcastHandResult(room, participants, previousLives);
+                        }else if(result.startsWith("BLOCKED")){
+                            send(result);
+                        }else if(result.startsWith("JUMP BLOCKED")){
+                            send(result);
+                        }else if(result.equals("JUMP_DECK")){
+                            send("Changed with the deck: "+player.getCard().toString());
+                        }else if(result.equals("JUMP_SWAPPED")){
+                            send("Jumped and swapped with: "+player.getCard().toString());
+                        }
+                    break;
+                    }
                     default:
                         send("Error: unknown command");
                     break;
                 }
             }
-
         } catch (IOException e) {
             System.out.println("Error client " + ID + "\n");
-
         } finally {
             System.out.println("Client " + this.ID + " disconnesso\n");
             for(Room r : lobby.getRooms()){
@@ -234,6 +310,51 @@ public class ClientHandler extends Thread {
                 socket.close();
             } catch (IOException e) {
                 System.out.println("Errore chiusura socket\n");
+            }
+        }
+    }
+
+    private List<Integer> snapshotLives(List<Player> players) {
+    List<Integer> lives = new ArrayList<>();
+    for (Player p : players) {
+        lives.add(p.getLives());
+    }
+    return lives;
+    }
+
+    private void broadcastHandResult(Room room, List<Player> participants, List<Integer> previousLives) {
+        String message="Turn ended \n";
+
+
+        for (int i = 0; i < participants.size(); i++) {
+            Player p = participants.get(i);
+            int currentLives = p.getLives();
+
+            if (currentLives < previousLives.get(i)) {
+                message+="Player "+p.getID()+" lost a life";
+                Server.broadcastToRoom(room,message);
+
+                if (currentLives == 0) {
+                    Server.broadcastToRoom(room,"Player " + p.getID() + " has been eliminated");
+                }
+            }
+        }
+
+        if (room.isGameOver()) {
+            Player winner = room.getWinner();
+            if (winner == null) {
+                Server.broadcastToRoom(room, "Game ended without a winner");
+            } else {
+                Server.broadcastToRoom(room,"Game ended - The winner is " + winner.getID());
+            }
+            return;
+        }
+
+        for (Player p : room.getPlayers()) {
+            if (p.isDealer()) {
+                Server.broadcastToRoom(room,
+                        "New dealer is " + p.getID());
+                break;
             }
         }
     }

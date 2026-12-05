@@ -93,4 +93,53 @@ public class Room{
     public synchronized boolean removePlayer(int ID){
         return players.removeIf(player->player.getID()==ID);
     }
+
+    public synchronized boolean isTurn(int ID) {
+        if (game == null || game.isGameOver()) {
+            return false;
+        }
+
+        Player currentPlayer = game.getCurrentPlayer();
+        return currentPlayer != null && currentPlayer.getID() == ID;
+    }
+    //ATTENZIONE PER IL VALORE DI RITORNO
+    public synchronized boolean isGameOver(){
+        return game!= null && game.isGameOver();
+    }
+    //ATTENZIONE PER IL VALORE DI RITORNO
+    public synchronized Player getWinner(){
+        if(game==null || !game.isGameOver()){
+            return null;
+        }
+        
+        return game.getWinner();
+    }
+
+    public synchronized String change(){
+        if(game==null || game.isGameOver()){
+            return null;
+        }
+        return game.change();
+    }
+
+    public synchronized boolean stay(){
+        if(game==null || game.isGameOver()){
+            return false;
+        }
+        if(game.getCurrentPlayer()==null){
+            return false;
+        }
+        if(game.getCurrentPlayer().isDealer()){
+            game.finishHand();
+            return true;
+        }
+        return game.advanceTurn();
+    }
+
+    public synchronized void finishHand(){
+        if(game==null || game.isGameOver()){
+            return;
+        }
+        game.finishHand();
+    }
 }

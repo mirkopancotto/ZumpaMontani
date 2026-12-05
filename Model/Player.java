@@ -6,7 +6,10 @@ public class Player{
     private String room;
     private int lives;
     private Card card;
+    private boolean dealer;
 
+    //TODO add a username
+    
     public Player(int ID){
         this.ID=ID;
     }
@@ -35,5 +38,21 @@ public class Player{
     
     public Card getCard(){
         return this.card;
+    }
+
+    public boolean isDealer(){
+        return this.dealer;
+    }
+
+    public void setDealer(boolean dealer){
+        this.dealer=dealer;
+    }
+
+    public int subLives(){
+        if(this.lives==0){
+            return -1;
+        }
+        this.lives--;
+        return 0;
     }
 }
