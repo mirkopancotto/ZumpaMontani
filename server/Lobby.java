@@ -38,15 +38,6 @@ public class Lobby{
         return new ArrayList<>(rooms);
     }
 
-    public synchronized Room getRoomByPin(int pin){
-        for(Room r: rooms){
-            if(r.getPin()==pin){
-                return r;
-            }
-        }
-        return null;
-    }
-
     public synchronized Room getRoomHostedBy(int ID){
         for(Room r:rooms){
             if(r.getHost().getID()==ID){
@@ -56,8 +47,8 @@ public class Lobby{
         return null;
     }
 
-    public synchronized boolean removeRoom(int pin){
-        return rooms.removeIf(room->room.getPin()==pin);
+    public synchronized boolean removeRoom(Room room){
+        return rooms.remove(room);
     }
 
     public synchronized Room getRoomOfPlayer(int playerID) {

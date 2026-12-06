@@ -33,6 +33,10 @@ public class ClientHandler extends Thread {
         return this.ID;
     }
 
+    private String safeProtocolValue(String value){
+        return value == null ? "" : value.trim().replace(';', ' ');
+    }
+
     public synchronized void send(String messaggio){
         try{
             out.write(messaggio);
@@ -43,6 +47,17 @@ public class ClientHandler extends Thread {
         }
     }
 
+    public synchronized void sendBatch(List<String> messaggi){
+        try{
+            for(String messaggio : messaggi){
+                out.write(messaggio);
+                out.newLine();
+            }
+            out.flush();
+        }catch(IOException e){
+            System.out.println("Errore invio messaggio a: " + this.ID);
+        }
+    }
 
     @Override
     public void run() {
@@ -52,7 +67,7 @@ public class ClientHandler extends Thread {
             in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
             out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream()));
 
-            out.write("Connessione stabilita con l'ID " + this.ID + "\n");
+            out.write("CLIENT_ID;" + this.ID + "\n");
             out.flush();
             lobby.addPlayer(new Player(ID));
 
@@ -63,19 +78,28 @@ public class ClientHandler extends Thread {
                 String command=parts[0];
                 switch(command){
                     case "GET_ROOMS":{
-                        if(lobby.getRooms().size()==0){
-                            send("No rooms created");
+                        send("ROOMS_BEGIN");
+                        for(Room r : lobby.getRooms()){
+                            String hostName = safeProtocolValue(r.getHost().getName());
+                            send("ROOM;" + r.getHost().getID() + ";" + hostName + ";" + r.getPlayers().size()
+                                    + ";" + r.getMaxPlayers() + ";" + r.isGameStarted());
+                        }
+                        send("ROOMS_END");
+                    break;
+                    }
+
+                    case "GET_ROOM_PLAYERS":{
+                        Room room = lobby.getRoomOfPlayer(ID);
+                        if(room == null){
+                            send("Error: you are not in a room");
                             break;
                         }
-                        String rooms="Created rooms: ";
-                        for(Room r : lobby.getRooms()){
-                            rooms+=r.getHost().getID();
-                            rooms+="'s room";
-                            rooms+=", PIN:";
-                            rooms+=r.getPin();
-                            rooms+=";";
+                        send("ROOM_PLAYERS_BEGIN");
+                        for(Player p : room.getPlayers()){
+                            send("ROOM_PLAYER;" + safeProtocolValue(p.getName()) + ";"
+                                    + (p.getID() == room.getHost().getID()) + ";" + (p.getID() == ID));
                         }
-                        send(rooms);    
+                        send("ROOM_PLAYERS_END");
                     break;
                     }
 
@@ -95,7 +119,7 @@ public class ClientHandler extends Thread {
 
                     case "CREATE_ROOM":{
                         if(parts.length != 4){
-                            send("Error: the format must be CREATE_ROOM;pin;maxPlayers;initialLives");
+                            send("Error: the format must be CREATE_ROOM;maxPlayers;initialLives;username");
                             break;
                         }
                         if(lobby.getRoomHostedBy(ID)!=null){
@@ -106,19 +130,24 @@ public class ClientHandler extends Thread {
                             send("Error: you're already in a room");
                             break;
                         }
+                        if(parts[3].trim().isEmpty()){
+                            send("Error: insert a username");
+                            break;
+                        }
                         try{
                             Player host = lobby.getPlayer(ID);
                             if (host == null) {
                                 send("ERROR;giocatore non trovato");
                                 break;
                             }
-                            if(lobby.getRoomByPin(Integer.parseInt(parts[1]))!=null){
-                                send("Error: pin already used");
-                                break;
-                            }
-                            Room room= new Room(host,Integer.parseInt(parts[1]),Integer.parseInt(parts[2]),Integer.parseInt(parts[3]));
+                            int maxPlayers = Integer.parseInt(parts[1]);
+                            int initialLives = Integer.parseInt(parts[2]);
+                            Room room = new Room(host, maxPlayers, initialLives);
                             lobby.addRoom(room);
-                            send("Room created with pin: " + parts[1]);
+                            host.setName(safeProtocolValue(parts[3]));
+                            send("ROOM_JOINED");
+                            Server.broadcastToRoom(room, "ROOM_UPDATED");
+                            Server.broadcast("ROOMS_UPDATED");
                         }catch(NumberFormatException e){
                             send("Error: parameters must be numbers");
                         }
@@ -126,8 +155,8 @@ public class ClientHandler extends Thread {
                     }
 
                     case "JOIN_ROOM" :{
-                        if(parts.length!=2){
-                            send("Error: the format must be JOIN_ROOM;pin");
+                        if(parts.length!=3){
+                            send("Error: the format must be JOIN_ROOM;roomHostID;username");
                             break;
                         }
                         if(lobby.getRoomHostedBy(ID)!=null){
@@ -138,13 +167,20 @@ public class ClientHandler extends Thread {
                             send("Error: you can't join multiple rooms at the same time");
                             break;
                         }
+                        if(parts[2].trim().isEmpty()){
+                            send("Error: insert a username");
+                            break;
+                        }
                         try{
-                            Room target=lobby.getRoomByPin(Integer.parseInt(parts[1]));
+                            Room target=lobby.getRoomHostedBy(Integer.parseInt(parts[1]));
                             if(target!=null){
                                 if(!target.addPlayer(lobby.getPlayer(ID))){
                                     send("Error: the room is full or you already joined it");
                                 }else{
-                                    send("Joined the room with pin: " + target.getPin());
+                                    lobby.getPlayer(ID).setName(safeProtocolValue(parts[2]));
+                                    send("ROOM_JOINED");
+                                    Server.broadcastToRoom(target, "ROOM_UPDATED");
+                                    Server.broadcast("ROOMS_UPDATED");
                                 }    
                             }else{
                                 send("Error: room not found");
@@ -165,10 +201,13 @@ public class ClientHandler extends Thread {
                         if (room == null) {
                             send("Error: you are not in a room");
                         } else if (room.getHost().getID() == ID) {
-                            lobby.removeRoom(room.getPin());
-                            send("The room has been cancelled");
+                            Server.broadcastToRoom(room, "ROOM_CLOSED");
+                            lobby.removeRoom(room);
+                            Server.broadcast("ROOMS_UPDATED");
                         } else if (room.removePlayer(ID)) {
-                            send("Successfully exited the room");
+                            send("ROOM_LEFT");
+                            Server.broadcastToRoom(room, "ROOM_UPDATED");
+                            Server.broadcast("ROOMS_UPDATED");
                         } else {
                             send("Error: unable to leave the room");
                         }
@@ -188,12 +227,18 @@ public class ClientHandler extends Thread {
                         if(!room.startGame(ID)){
                             send("Error: can't start the game");
                         }else{
+                            Server.broadcastToRoom(room, "GAME_STARTED");
                             for(Player p:room.getPlayers()){
                                 if(p.isDealer()){
-                                    Server.broadcastToRoom(room, "Game started with dealer: " + p.getID());
+                                    Server.broadcastToRoom(room, "Game started with dealer: " + p.getName());
                                     break;
                                 }
                             }
+                            for(Player p: room.getPlayers()){
+                                Server.sendToPlayer(p.getID(), "Remaining lives: " + p.getLives());
+                            }
+                            Server.broadcastGameState(room);
+                            Server.broadcast("ROOMS_UPDATED");
                         }
                     break;
                     }
@@ -236,15 +281,23 @@ public class ClientHandler extends Thread {
                         }
                         boolean wasDealer = player.isDealer();
                         List<Player> participants = room.getPlayers();
-                        List<Integer> previousLives = snapshotLives(participants);
+                        List<Integer> previousLives = Server.snapshotLives(participants);
+                        if(wasDealer){
+                            Server.broadcastHandReveal(room);
+                        }
                         if(!room.stay()){
                             send("Error: can't stay");
                             break;
                         }
+                        player.resetTimeOuts();
                         send("Stayed");
                         if(wasDealer){
-                            broadcastHandResult(room, participants, previousLives);
+                            Server.broadcastHandResult(room, participants, previousLives);
+                            for(Player p: room.getPlayers()){
+                                Server.sendToPlayer(p.getID(), "Remaining lives: " + p.getLives());
+                            }
                         }
+                        Server.broadcastGameState(room);
                     break;
                     }
 
@@ -267,16 +320,25 @@ public class ClientHandler extends Thread {
                         }
                         boolean isDealer=player.isDealer();
                         List<Player> participants = room.getPlayers();
-                        List<Integer> previousLives = snapshotLives(participants);
+                        List<Integer> previousLives = Server.snapshotLives(participants);
                         String result=room.change();
                         if(result==null){
-                            send("Error: you can't change the card");     
-                        }else if(result.equals("SWAPPED")){
+                            send("Error: you can't change the card");
+                            break;     
+                        }
+                        if(result!= null){
+                            player.resetTimeOuts();
+                        }
+                        if(result.equals("SWAPPED")){
                             send("Changed with card: " + player.getCard().toString());
-                        }else if(result.equals("SWAPPED_DECK")&&isDealer){
+                        }else if(result.equals("SWAPPED_DECK") && isDealer){
                             send("Changed with card: " + player.getCard().toString());
+                            Server.broadcastHandReveal(room);
                             room.finishHand();
-                            broadcastHandResult(room, participants, previousLives);
+                            Server.broadcastHandResult(room, participants, previousLives);
+                            for(Player p: room.getPlayers()){
+                                Server.sendToPlayer(p.getID(), "Remaining lives: " + p.getLives());
+                            }
                         }else if(result.startsWith("BLOCKED")){
                             send(result);
                         }else if(result.startsWith("JUMP BLOCKED")){
@@ -286,6 +348,7 @@ public class ClientHandler extends Thread {
                         }else if(result.equals("JUMP_SWAPPED")){
                             send("Jumped and swapped with: "+player.getCard().toString());
                         }
+                        Server.broadcastGameState(room);
                     break;
                     }
                     default:
@@ -299,9 +362,14 @@ public class ClientHandler extends Thread {
             System.out.println("Client " + this.ID + " disconnesso\n");
             for(Room r : lobby.getRooms()){
                 if(r.getHost().getID()==ID){
-                    lobby.removeRoom(r.getPin());
+                    Server.broadcastToRoom(r, "ROOM_CLOSED");
+                    lobby.removeRoom(r);
+                    Server.broadcast("ROOMS_UPDATED");
                 }else{
-                    r.removePlayer(ID);
+                    if(r.removePlayer(ID)){
+                        Server.broadcastToRoom(r, "ROOM_UPDATED");
+                        Server.broadcast("ROOMS_UPDATED");
+                    }
                 }
             }
             lobby.removePlayer(ID);
@@ -310,51 +378,6 @@ public class ClientHandler extends Thread {
                 socket.close();
             } catch (IOException e) {
                 System.out.println("Errore chiusura socket\n");
-            }
-        }
-    }
-
-    private List<Integer> snapshotLives(List<Player> players) {
-    List<Integer> lives = new ArrayList<>();
-    for (Player p : players) {
-        lives.add(p.getLives());
-    }
-    return lives;
-    }
-
-    private void broadcastHandResult(Room room, List<Player> participants, List<Integer> previousLives) {
-        String message="Turn ended \n";
-
-
-        for (int i = 0; i < participants.size(); i++) {
-            Player p = participants.get(i);
-            int currentLives = p.getLives();
-
-            if (currentLives < previousLives.get(i)) {
-                message+="Player "+p.getID()+" lost a life";
-                Server.broadcastToRoom(room,message);
-
-                if (currentLives == 0) {
-                    Server.broadcastToRoom(room,"Player " + p.getID() + " has been eliminated");
-                }
-            }
-        }
-
-        if (room.isGameOver()) {
-            Player winner = room.getWinner();
-            if (winner == null) {
-                Server.broadcastToRoom(room, "Game ended without a winner");
-            } else {
-                Server.broadcastToRoom(room,"Game ended - The winner is " + winner.getID());
-            }
-            return;
-        }
-
-        for (Player p : room.getPlayers()) {
-            if (p.isDealer()) {
-                Server.broadcastToRoom(room,
-                        "New dealer is " + p.getID());
-                break;
             }
         }
     }

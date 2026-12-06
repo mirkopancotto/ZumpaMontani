@@ -3,21 +3,14 @@ package Model;
 public class Player{
     private int ID;
     private String name;
-    private String room;
     private int lives;
     private Card card;
     private boolean dealer;
-
-    //TODO add a username
+    private int timeOuts;
+    private boolean spectator;
     
     public Player(int ID){
         this.ID=ID;
-    }
-
-    public Player(int ID, String nome, String room){
-        this.ID=ID;
-        this.name=nome;
-        this.room=room;
     }
 
     public int getID(){
@@ -46,6 +39,30 @@ public class Player{
 
     public void setDealer(boolean dealer){
         this.dealer=dealer;
+    }
+    
+    public void setName(String name){
+        this.name=name;
+    }
+
+    public int addTimeOut(){
+        return ++timeOuts;
+    }
+
+    public void resetTimeOuts(){
+        this.timeOuts=0;
+    }
+
+    public boolean isSpectator(){
+        return this.spectator;
+    }
+
+    public void setSpectator(boolean spectator){
+        this.spectator=spectator;
+    }
+
+    public String getName(){
+        return this.name;
     }
 
     public int subLives(){

@@ -19,6 +19,8 @@ public class Game {
             Player p=this.players.get(i);
             p.setLives(initialLives);
             p.setDealer(i==0);
+            p.setSpectator(false);
+            p.resetTimeOuts();
         }
         Collections.rotate(this.players, -1);
         makeDeck();
@@ -38,20 +40,23 @@ public class Game {
     }
 
     private void makeDeck() {
-        //TODO add special cards
         for (int value = 1; value <= 10; value++) {
             deck.add(new Card("Bastoni", value));
             deck.add(new Card("Spade", value));
             deck.add(new Card("Denari", value));
             deck.add(new Card("Coppe", value));
         }
+        deck.add(new Card("San Carlo Acutis",11));
+        deck.add(new Card("Balotelli",11));
     }
 
     public synchronized Card drawCard(){
         if(deck.isEmpty()){
             return null;
         }
-        return deck.remove(0);
+        Card card = deck.remove(0);
+        card.setRevealed(false);
+        return card;
     }
 
     public synchronized boolean dealCards(){
@@ -129,12 +134,14 @@ public class Game {
         
         //king reject
         if(nextPlayer.getCard().getValue()==10){
+            nextPlayer.getCard().setRevealed(true);
             advanceTurn();
             return "BLOCKED BY " + nextPlayer.getCard().toString();
         }
 
         //horse jump
         if(nextPlayer.getCard().getValue()==9){
+            nextPlayer.getCard().setRevealed(true);
             for(int i=currentTurnIndex+1;i<players.size();i++){
                 Player target=players.get(i);
                 
@@ -143,10 +150,12 @@ public class Game {
                 }
 
                 if(target.getCard().getValue()==10){
+                    target.getCard().setRevealed(true);
                     advanceTurn();
                     return "JUMP BLOCKED BY "+target.getCard().toString();
                 }
                 if(target.getCard().getValue()==9){
+                    target.getCard().setRevealed(true);
                     if(target.isDealer()){
                         Card drawnCard=drawCard();
                         if(drawnCard==null){
@@ -192,7 +201,7 @@ public class Game {
     public synchronized void deadPlayers(){
         List<Player> deadPlayers = new ArrayList<>();
         for(Player p:players){
-            if(p!=null && p.getLives()==0){
+            if(p!=null && (p.getLives()==0 || p.isSpectator())){
                 deadPlayers.add(p);
             }
         }
@@ -204,6 +213,7 @@ public class Game {
                 return;
             }
             discardPile.add(p.getCard());
+            p.setSpectator(true);
             p.setCard(null);
             p.setDealer(false);
             players.remove(p);
@@ -224,62 +234,11 @@ public class Game {
         int low=10;
         int high=1;
 
-        //more players with the same card
-        for (Player p : players) {
-            int value = p.getCard().getValue();
-            int count = 0;
-
-            for (Player other : players) {
-                if (other.getCard().getValue() == value) {
-                    count++;
-                }
-            }
-            //3 same cards loser=dealer
-            if (count == 3) {
-                for (Player candidate : players) {
-                    if (candidate.isDealer()) {
-                        candidate.subLives();
-                        deadPlayers();
-                        if(players.size()==1){
-                            winner=players.get(0);
-                            gameOver=true;    
-                            return;
-                        }
-                        if(players.size()==0){
-                            winner=null;
-                            gameOver=true;
-                            return;
-                        }
-                        prepareNextHand();
-                        return;
-                    }
-                }
-            }
-            //4 same cards loser=everybody except the same 4
-            if (count == 4) {
-                for (Player candidate : players) {
-                    if (candidate.getCard().getValue() != value) {
-                        candidate.subLives();
-                    }
-                }
-                deadPlayers();
-                if(players.size()==1){
-                    winner=players.get(0);
-                    gameOver=true;    
-                    return;
-                }
-                if(players.size()==0){
-                    winner=null;
-                    gameOver=true;
-                    return;
-                }
-                prepareNextHand();
-                return;
-            }
-        }
-
         //get lower/higher value
         for(Player p: players){
+            if(p.getCard().getValue()>10){
+                continue;
+            }
             low=Math.min(low,p.getCard().getValue());
             high=Math.max(high, p.getCard().getValue());
         }
@@ -289,24 +248,81 @@ public class Game {
         
         //get lowest/highest players
         for(Player p: players){
-            if(p.getCard().getValue()==low){
+            if(p.getCard().getValue()==low && p.getCard().getValue()!=11){
                 lowest.add(p);
             }
-            if(p.getCard().getValue()==high){
+            if(p.getCard().getValue()==high && p.getCard().getValue()!=11){
                 highest.add(p);
             }
         }
 
-        //normal ending
-        if(lowest.size()==1){
-            Player loser=lowest.get(0);
-            loser.subLives();
-        }
-        //2 losers
-        else if(lowest.size()==2){
-            for(Player p:highest){
-                p.subLives();
+        List<Player> loosers = new ArrayList<>();
+        boolean balotelliPresent = false;
+        for(Player p : players){
+            if(p.getCard().getSuit().equals("Balotelli")){
+                loosers.add(p);
+                balotelliPresent = true;
+                break;
             }
+        }
+
+        //Balotelli is the only player who loses a life this hand.
+        if(!balotelliPresent){
+            boolean specialGroupFound = false;
+
+            //more players with the same card
+            for (Player p : players) {
+                int value = p.getCard().getValue();
+                int count = 0;
+
+                for (Player other : players) {
+                    if (other.getCard().getValue() == value) {
+                        count++;
+                    }
+                }
+                //3 same cards - loser = dealer
+                if (count == 3) {
+                    specialGroupFound=true;
+                    for (Player candidate : players) {
+                        if (candidate.isDealer() && !candidate.getCard().getSuit().equals("San Carlo Acutis")) {
+                            if(loosers.contains(candidate)){
+                                continue;
+                            }
+                            loosers.add(candidate);
+                            break;
+                        }
+                    }
+                }
+                //4 same cards - loser=everybody except the same 4
+                if (count == 4) {
+                    specialGroupFound=true;
+                    for (Player candidate : players) {
+                        if (candidate.getCard().getValue() != value && !candidate.getCard().getSuit().equals("San Carlo Acutis")) {
+                            if (loosers.contains(candidate)){
+                                continue;
+                            }
+                            loosers.add(candidate);
+                        }
+                    }
+                }
+            }
+
+            if(!specialGroupFound){
+                //normal ending
+                if(lowest.size()==1){
+                    loosers.add(lowest.get(0));
+                }
+                //2 losers
+                else if(lowest.size()==2){
+                    for(Player p:highest){
+                        loosers.add(p);
+                    }
+                }    
+            }
+        }
+
+        for(Player p: loosers){
+            p.subLives();
         }
 
         //remove used cards,shift dealer and draw cards

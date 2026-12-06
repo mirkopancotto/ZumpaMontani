@@ -2,39 +2,36 @@ package Model;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Timer;
+import java.util.TimerTask;
+
+import server.Server;
 
 public class Room{
-    private static final int ACTION_TIMER_SECONDS=15;
-    private static final int DEFAULT_MAX_PLAYERS=30;
-    private static final int DEFAULT_INITIAL_LIVES=3;
+    private static final int ACTION_TIMER_SECONDS=30;
 
     private Player host;
     private List<Player> players;
     private Game game;
 
-    private int pin;
+    private final Timer timer = new Timer(true);
+    private TimerTask actionTimeout;
+
     private int maxPlayers;
     private int initialLives;
     private boolean gameStarted=false;
 
-    public Room(Player host,int pin, int maxPlayers,int initialLives){
+    public Room(Player host, int maxPlayers, int initialLives){
         this.host=host;
-        this.pin=pin;
 
         this.players=new ArrayList<>();
         players.add(host);
 
-        if(!isValidInitialLives(initialLives)){
-            System.out.println("ERROR: initial lives must be between 1 and 5 - setting the default value to 3");
-            this.initialLives=DEFAULT_INITIAL_LIVES;
-        }else{
-            this.initialLives=initialLives;
+        if(isValidInitialLives(initialLives)){
+            this.initialLives=initialLives;    
         }
 
-        if(!isValidMaxPlayers(maxPlayers)){
-            System.out.println("ERROR: maxplayers must be between 2 and 30 - setting the default value to 30");
-            this.maxPlayers=DEFAULT_MAX_PLAYERS;
-        }else{
+        if(isValidMaxPlayers(maxPlayers)){
             this.maxPlayers=maxPlayers;
         }
     }
@@ -47,10 +44,10 @@ public class Room{
         return new ArrayList<>(players);
     }
 
-    public int getPin(){
-        return this.pin;
+    public synchronized Player getCurrentPlayer(){
+        return game == null ? null : game.getCurrentPlayer();
     }
-    
+
     public int getMaxPlayers(){
         return this.maxPlayers;
     }
@@ -70,6 +67,7 @@ public class Room{
         game=new Game(players,initialLives);
         game.dealCards();
         gameStarted=true;
+        scheduleActionTimeout();
         return true;
     }
 
@@ -102,11 +100,11 @@ public class Room{
         Player currentPlayer = game.getCurrentPlayer();
         return currentPlayer != null && currentPlayer.getID() == ID;
     }
-    //ATTENZIONE PER IL VALORE DI RITORNO
+
     public synchronized boolean isGameOver(){
         return game!= null && game.isGameOver();
     }
-    //ATTENZIONE PER IL VALORE DI RITORNO
+
     public synchronized Player getWinner(){
         if(game==null || !game.isGameOver()){
             return null;
@@ -119,7 +117,11 @@ public class Room{
         if(game==null || game.isGameOver()){
             return null;
         }
-        return game.change();
+        String result=game.change();
+        if(result!=null){
+            scheduleActionTimeout();
+        }
+        return result;
     }
 
     public synchronized boolean stay(){
@@ -130,16 +132,107 @@ public class Room{
             return false;
         }
         if(game.getCurrentPlayer().isDealer()){
-            game.finishHand();
+            finishCurrentHand();
+            scheduleActionTimeout();
             return true;
         }
-        return game.advanceTurn();
+        boolean advance= game.advanceTurn();
+        scheduleActionTimeout();
+        return advance;
     }
 
     public synchronized void finishHand(){
         if(game==null || game.isGameOver()){
             return;
         }
+        finishCurrentHand();
+        scheduleActionTimeout();
+    }
+
+    private void finishCurrentHand(){
         game.finishHand();
+        if(game.isGameOver()){
+            gameStarted=false;
+        }
+    }
+
+    public synchronized void handleTimeout(int expectedID){
+        if(game==null || game.isGameOver()){
+            return;
+        }
+
+        Player curr=game.getCurrentPlayer();
+        if(curr==null || curr.getID()!=expectedID || curr.getCard()==null){
+            return; //turn already changed
+        }
+
+        int timeouts=curr.addTimeOut();
+        if(timeouts>=3){
+            curr.setSpectator(true);
+        }
+
+        boolean hit = curr.getCard().getSuit().equals("Balotelli") || curr.getCard().getValue()<4;
+    
+        List<Player> participants = getPlayers();
+        List<Integer> previousLives = Server.snapshotLives(participants);
+        boolean wasDealer = curr.isDealer();
+        if (hit){
+            String result = game.change();
+            if (result == null) {
+                scheduleActionTimeout();
+                return;
+            }
+            Server.broadcastToRoom(this, curr.getName() + " was afk - he hit");
+            if (wasDealer) {
+                Server.broadcastHandReveal(this);
+                finishCurrentHand();
+                Server.broadcastHandResult(this, participants, previousLives);
+                for (Player p : getPlayers()) {
+                    Server.sendToPlayer(p.getID(), "Remaining lives: " + p.getLives());
+                }
+            }
+        } else {
+            if (wasDealer) {
+                Server.broadcastToRoom(this, curr.getName() + " was afk - he stayed");
+                Server.broadcastHandReveal(this);
+                finishCurrentHand();
+                Server.broadcastHandResult(this, participants, previousLives);
+                for (Player p : getPlayers()) {
+                    Server.sendToPlayer(p.getID(), "Remaining lives: " + p.getLives());
+                }
+            } else {
+                Server.broadcastToRoom(this, curr.getName() + " was afk - he stayed");
+                game.advanceTurn();
+            }
+        }
+        Server.broadcastGameState(this);
+        scheduleActionTimeout();
+    }
+
+    private synchronized void cancelActionTimeout(){
+        if(actionTimeout!=null){
+            actionTimeout.cancel();
+            actionTimeout=null;
+        }
+    }
+
+    private synchronized void scheduleActionTimeout(){
+        cancelActionTimeout();
+        if (game == null || !gameStarted || game.isGameOver()) {
+            return;
+        }
+        Player current = game.getCurrentPlayer();
+        if (current == null || current.getCard() == null) {
+            return;
+        }
+        int expectedID = current.getID();
+
+        actionTimeout = new TimerTask() {
+            @Override
+            public void run() {
+                handleTimeout(expectedID);
+            }
+        };
+        timer.schedule(actionTimeout, ACTION_TIMER_SECONDS * 1000L);
     }
 }
