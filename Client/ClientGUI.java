@@ -1,77 +1,76 @@
 package Client;
 
-import java.awt.BorderLayout;
-import java.awt.CardLayout;
-import java.awt.Color;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.Image;
-import java.awt.RenderingHints;
+import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.Ellipse2D;
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
+import java.io.*;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 
-import javax.swing.BorderFactory;
-import javax.swing.DefaultListModel;
-import javax.swing.JButton;
-import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JList;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JSpinner;
-import javax.swing.ImageIcon;
-import javax.swing.JTextArea;
-import javax.swing.JTextField;
-import javax.swing.ListSelectionModel;
-import javax.swing.SpinnerNumberModel;
-import javax.swing.SwingUtilities;
-import javax.swing.Timer;
+import javax.swing.*;
 
 import Model.Card;
 
+/** Finestra Swing: gestisce schermate lobby/stanza/partita e scambia messaggi col server. */
 public class ClientGUI extends JFrame {
     private static final String SERVER_HOST = "localhost";
     private static final int SERVER_PORT = 5000;
 
+    /** Gestisce il passaggio tra le schermate principali. */
     private final CardLayout cardLayout = new CardLayout();
+    /** Pannello che contiene tutte le viste selezionabili dal layout. */
     private final JPanel screens = new JPanel(cardLayout);
+    /** Ritagli delle immagini delle carte visualizzate sul tavolo. */
     private final CardImageAtlas cardImages;
+    /** Componente grafico che disegna il tavolo e le postazioni. */
     private final GameTablePanel gameTable;
+    /** Ultimo stato ricevuto per i partecipanti alla partita. */
     private final List<GamePlayer> gamePlayers = new ArrayList<>();
+    /** Carte mostrate temporaneamente quando viene rivelata una mano conclusa. */
     private final List<GamePlayer> handRevealPlayers = new ArrayList<>();
+    /** Modello dati della lista stanze nella schermata lobby. */
     private final DefaultListModel<RoomEntry> roomModel = new DefaultListModel<>();
+    /** Modello dati dei partecipanti nella schermata stanza. */
     private final DefaultListModel<String> playerModel = new DefaultListModel<>();
+    /** Elenco interattivo delle stanze disponibili. */
     private final JList<RoomEntry> roomList = new JList<>(roomModel);
+    /** Elenco dei giocatori presenti nella stanza corrente. */
     private final JList<String> playerList = new JList<>(playerModel);
+    /** Area di testo per notifiche e messaggi della partita. */
     private final JTextArea messages = new JTextArea(5, 50);
+    /** Stato testuale della connessione al server. */
     private final JLabel connectionStatus = new JLabel("Connessione in corso...");
+    /** Pulsante di avvio, abilitato solo per l'host nella stanza. */
     private final JButton startButton = new JButton("Inizia partita");
+    /** Comando per tentare lo scambio della carta. */
     private final JButton hitButton = new JButton("HIT");
+    /** Comando per mantenere la carta e passare il turno. */
     private final JButton stayButton = new JButton("STAY");
+    /** Indicazione del giocatore che deve agire. */
     private final JLabel turnStatus = new JLabel("In attesa della partita");
 
+    /** Connessione TCP attiva con il server. */
     private volatile Socket socket;
+    /** Flusso usato per inviare i comandi al server. */
     private BufferedWriter out;
+    /** Indica che questo client appartiene a una stanza. */
     private boolean inRoom;
+    /** Indica se l'utente corrente è host della stanza. */
     private boolean currentPlayerIsHost;
+    /** Evita di avviare più thread di connessione contemporaneamente. */
     private boolean connectionAttemptInProgress;
+    /** Attende che la breve animazione di rivelazione finisca prima di tornare alla stanza. */
     private boolean gameOverPending;
+    /** Identificativo assegnato dal server a questo client. */
     private int clientID = -1;
+    /** Identificativo del giocatore che deve agire nel turno corrente. */
     private int currentPlayerID = -1;
+    /** Timer Swing che nasconde le carte rivelate al termine della mano. */
     private Timer handRevealTimer;
 
+    /** Costruisce la finestra, prepara le viste e avvia la connessione. */
     public ClientGUI() {
         super("ZumpaMontani");
         CardImageAtlas loadedAtlas = null;
@@ -114,6 +113,7 @@ public class ClientGUI extends JFrame {
         connect();
     }
 
+    /** Crea la schermata iniziale con l'elenco delle stanze e i comandi di lobby. */
     private JPanel createLobbyScreen() {
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
@@ -142,6 +142,7 @@ public class ClientGUI extends JFrame {
         return panel;
     }
 
+    /** Crea la schermata che mostra i partecipanti e i comandi della stanza. */
     private JPanel createRoomScreen() {
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
@@ -159,6 +160,7 @@ public class ClientGUI extends JFrame {
         return panel;
     }
 
+    /** Crea la schermata di gioco con tavolo, stato del turno e pulsanti azione. */
     private JPanel createGameScreen() {
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
@@ -184,12 +186,14 @@ public class ClientGUI extends JFrame {
         return panel;
     }
 
+    /** Crea il riquadro inferiore dedicato ai messaggi. */
     private JScrollPane createMessagesPanel() {
         JScrollPane pane = new JScrollPane(messages);
         pane.setBorder(BorderFactory.createTitledBorder("Messaggi"));
         return pane;
     }
 
+    /** Apre il socket in background e inoltra ogni riga ricevuta al thread Swing. */
     private void connect() {
         if (connectionAttemptInProgress || (socket != null && !socket.isClosed())) {
             return;
@@ -225,6 +229,7 @@ public class ClientGUI extends JFrame {
         connectionThread.start();
     }
 
+    /** Interpreta i messaggi del protocollo e aggiorna la schermata appropriata. */
     private void handleServerMessage(String message) {
         if (message.startsWith("CLIENT_ID;")) {
             try {
@@ -252,7 +257,12 @@ public class ClientGUI extends JFrame {
         } else if (message.startsWith("ROOM_PLAYER;")) {
             String[] parts = message.split(";", 4);
             if (parts.length == 4) {
-                playerModel.addElement(parts[1] + (Boolean.parseBoolean(parts[2]) ? " (host)" : ""));
+                String playerName = parts[1];
+                // Segnala visivamente quale giocatore ospita la stanza.
+                if(Boolean.parseBoolean(parts[2])){
+                    playerName += " (host)";
+                }
+                playerModel.addElement(playerName);
                 if (Boolean.parseBoolean(parts[3])) {
                     currentPlayerIsHost = Boolean.parseBoolean(parts[2]);
                     startButton.setEnabled(currentPlayerIsHost);
@@ -353,8 +363,14 @@ public class ClientGUI extends JFrame {
             gameTable.setGamePlayers(gamePlayers, currentPlayerID);
             GamePlayer current = findGamePlayer(currentPlayerID);
             boolean myTurn = currentPlayerID >= 0 && currentPlayerID == clientID;
-            turnStatus.setText(myTurn ? "È il tuo turno" :
-                    current == null ? "Mano terminata" : "Turno di " + current.name);
+            // Il messaggio distingue il proprio turno, una mano conclusa e il turno altrui.
+            if(myTurn){
+                turnStatus.setText("È il tuo turno");
+            }else if(current == null){
+                turnStatus.setText("Mano terminata");
+            }else{
+                turnStatus.setText("Turno di " + current.name);
+            }
             hitButton.setEnabled(myTurn);
             stayButton.setEnabled(myTurn);
         } else {
@@ -362,6 +378,7 @@ public class ClientGUI extends JFrame {
         }
     }
 
+    /** Cerca nei dati correnti il giocatore con l'identificativo specificato. */
     private GamePlayer findGamePlayer(int id) {
         for (GamePlayer player : gamePlayers) {
             if (player.id == id) {
@@ -371,6 +388,7 @@ public class ClientGUI extends JFrame {
         return null;
     }
 
+    /** Ripristina la schermata della stanza dopo la conclusione della partita. */
     private void returnToRoom() {
         gameOverPending = false;
         turnStatus.setText("Partita terminata");
@@ -379,6 +397,7 @@ public class ClientGUI extends JFrame {
         appendMessage("Partita conclusa. Ritorno alla stanza.");
     }
 
+    /** Richiede al server una nuova lista delle stanze disponibili. */
     private void refreshRooms() {
         if (inRoom) {
             return;
@@ -387,6 +406,7 @@ public class ClientGUI extends JFrame {
         send("GET_ROOMS");
     }
 
+    /** Chiede il nome e invia al server la richiesta di ingresso nella stanza selezionata. */
     private void joinRoom(RoomEntry room) {
         if (room.isPlaceholder()) {
             return;
@@ -402,6 +422,7 @@ public class ClientGUI extends JFrame {
         }
     }
 
+    /** Mostra il modulo per nome, capienza e vite, quindi invia la richiesta di creazione. */
     private void createRoom() {
         JTextField nameField = new JTextField(14);
         JSpinner maxPlayers = new JSpinner(new SpinnerNumberModel(5, 2, 30, 1));
@@ -426,6 +447,7 @@ public class ClientGUI extends JFrame {
         }
     }
 
+    /** Richiede e valida il nome da usare quando si entra in una stanza. */
     private String askName() {
         JTextField nameField = new JTextField(14);
         int answer = JOptionPane.showConfirmDialog(this, nameField, "Inserisci il tuo nome",
@@ -441,10 +463,12 @@ public class ClientGUI extends JFrame {
         return name;
     }
 
+    /** Rimuove spazi esterni e il separatore riservato dal protocollo. */
     private String cleanName(String name) {
         return name.trim().replace(';', ' ');
     }
 
+    /** Scrive un comando completo sul socket, proteggendo l'accesso concorrente al flusso. */
     private synchronized void send(String command) {
         if (out == null || socket == null || socket.isClosed()) {
             showMessage("Non sei connesso al server.");
@@ -459,15 +483,18 @@ public class ClientGUI extends JFrame {
         }
     }
 
+    /** Aggiunge un messaggio all'area di testo e porta la vista in fondo. */
     private void appendMessage(String message) {
         messages.append(message + "\n");
         messages.setCaretPosition(messages.getDocument().getLength());
     }
 
+    /** Pianifica la visualizzazione del messaggio sul thread grafico di Swing. */
     private void showMessage(String message) {
         SwingUtilities.invokeLater(() -> appendMessage(message));
     }
 
+    /** Chiude il socket e azzera i riferimenti ai flussi. */
     private synchronized void closeConnection() {
         try {
             if (socket != null) {
@@ -481,14 +508,22 @@ public class ClientGUI extends JFrame {
         }
     }
 
+    /** Rappresentazione dei dati di una stanza restituita dal server. */
     private static class RoomEntry {
+        /** ID dell'host, usato dal comando di ingresso. */
         private final int hostID;
+        /** Nome dell'host mostrato nella lista. */
         private final String host;
+        /** Numero attuale di partecipanti. */
         private final int players;
+        /** Capienza massima della stanza. */
         private final int maxPlayers;
+        /** Indica se la partita è già iniziata. */
         private final boolean started;
+        /** Distingue la riga informativa da una stanza selezionabile. */
         private final boolean placeholder;
 
+        /** Crea una voce che descrive una stanza reale. */
         private RoomEntry(int hostID, String host, int players, int maxPlayers, boolean started) {
             this.hostID = hostID;
             this.host = host;
@@ -498,6 +533,7 @@ public class ClientGUI extends JFrame {
             this.placeholder = false;
         }
 
+        /** Crea la voce non selezionabile mostrata quando non ci sono stanze. */
         private RoomEntry() {
             this.hostID = -1;
             this.host = "Nessuna stanza disponibile";
@@ -507,36 +543,57 @@ public class ClientGUI extends JFrame {
             this.placeholder = true;
         }
 
+        /** Restituisce la voce informativa vuota per la lista. */
         static RoomEntry empty() {
             return new RoomEntry();
         }
 
+        /** Restituisce l'ID dell'host della stanza. */
         int getHostID() { return hostID; }
+        /** Restituisce il numero di partecipanti attuali. */
         int getPlayers() { return players; }
+        /** Restituisce la capienza massima della stanza. */
         int getMaxPlayers() { return maxPlayers; }
+        /** Indica se la partita è iniziata. */
         boolean isStarted() { return started; }
+        /** Indica se la voce è solo un messaggio informativo. */
         boolean isPlaceholder() { return placeholder; }
 
+        /** Formatta la voce della stanza come testo leggibile nella lista Swing. */
         @Override
         public String toString() {
             if (placeholder) {
                 return host;
             }
-            String state = started ? " — partita iniziata" :
-                    (players >= maxPlayers ? " — piena" : "");
+            String state = "";
+            // Mostra prima lo stato di partita; altrimenti segnala se la stanza è piena.
+            if(started){
+                state = " — partita iniziata";
+            }else if(players >= maxPlayers){
+                state = " — piena";
+            }
             return host + " — " + players + "/" + maxPlayers + " giocatori" + state;
         }
     }
 
+    /** Copia dei dati di un partecipante usata per disegnare la schermata di gioco. */
     private static class GamePlayer {
+        /** ID usato per distinguere il giocatore e la sua postazione. */
         private final int id;
+        /** Nome visibile sotto la postazione. */
         private final String name;
+        /** Vite visualizzate accanto alla carta. */
         private final int lives;
+        /** Indica se il partecipante è il mazziere. */
         private final boolean dealer;
+        /** Indica se la carta è visibile agli altri client. */
         private final boolean faceUp;
+        /** Seme o nome della carta speciale, se visibile. */
         private final String suit;
+        /** Valore della carta, se visibile. */
         private final int value;
 
+        /** Crea la fotografia dello stato di un giocatore ricevuta dal server. */
         private GamePlayer(int id, String name, int lives, boolean dealer,
                 boolean faceUp, String suit, int value) {
             this.id = id;
@@ -549,14 +606,22 @@ public class ClientGUI extends JFrame {
         }
     }
 
+    /** Pannello che disegna il tavolo ellittico e dispone i giocatori attorno ad esso. */
     private static class GameTablePanel extends JPanel {
+        /** Larghezza fissa della scheda di ciascun giocatore. */
         private static final int SEAT_WIDTH = 150;
+        /** Altezza fissa della scheda di ciascun giocatore. */
         private static final int SEAT_HEIGHT = 155;
+        /** Risorse grafiche per i volti e i dorsi delle carte. */
         private final CardImageAtlas cardImages;
+        /** Dati correnti mostrati attorno al tavolo. */
         private List<GamePlayer> players = new ArrayList<>();
+        /** Carte mostrate temporaneamente durante la rivelazione di fine mano. */
         private List<GamePlayer> handReveal = new ArrayList<>();
+        /** ID del giocatore il cui turno è in corso. */
         private int currentPlayerID = -1;
 
+        /** Imposta il disegno assoluto e le dimensioni preferite del tavolo. */
         GameTablePanel(CardImageAtlas cardImages) {
             this.cardImages = cardImages;
             setLayout(null);
@@ -565,48 +630,77 @@ public class ClientGUI extends JFrame {
             setBackground(new Color(38, 42, 43));
         }
 
+        /** Aggiorna i dati dei giocatori e ricostruisce le postazioni visive. */
         void setGamePlayers(List<GamePlayer> players, int currentPlayerID) {
             this.players = new ArrayList<>(players);
             this.currentPlayerID = currentPlayerID;
             rebuildSeats();
         }
 
+        /** Mostra temporaneamente le carte rivelate alla fine della mano. */
         void showHandReveal(List<GamePlayer> revealedPlayers) {
             this.handReveal = new ArrayList<>(revealedPlayers);
             rebuildSeats();
         }
 
+        /** Rimuove la rivelazione temporanea e ripristina le informazioni correnti. */
         void clearHandReveal() {
             handReveal.clear();
             rebuildSeats();
         }
 
+        /** Ricrea ogni postazione con nome, ruolo, vite e carta appropriata. */
         private void rebuildSeats() {
             removeAll();
             for (GamePlayer player : players) {
                 GamePlayer revealed = find(handReveal, player.id);
-                boolean faceUp = revealed != null || player.faceUp;
-                String suit = revealed != null ? revealed.suit : player.suit;
-                int value = revealed != null ? revealed.value : player.value;
+                boolean faceUp = player.faceUp;
+                String suit = player.suit;
+                int value = player.value;
+                // La rivelazione temporanea di fine mano prevale sullo stato corrente.
+                if(revealed != null){
+                    faceUp = true;
+                    suit = revealed.suit;
+                    value = revealed.value;
+                }
 
                 JPanel seat = new JPanel(new BorderLayout(2, 2));
                 seat.setOpaque(true);
                 seat.setBackground(new Color(27, 55, 42));
                 boolean active = player.id == currentPlayerID;
-                Color highlight = active ? Color.YELLOW : new Color(190, 200, 190);
-                seat.setBorder(BorderFactory.createLineBorder(highlight, active ? 3 : 1));
+                Color highlight = new Color(190, 200, 190);
+                int borderWidth = 1;
+                // Il giallo evidenzia il giocatore che deve agire.
+                if(active){
+                    highlight = Color.YELLOW;
+                    borderWidth = 3;
+                }
+                seat.setBorder(BorderFactory.createLineBorder(highlight, borderWidth));
 
-                String name = player.name + (player.dealer ? " (dealer)" : "");
+                String name = player.name;
+                // Il ruolo del dealer appare accanto al nome.
+                if(player.dealer){
+                    name += " (dealer)";
+                }
                 JLabel nameLabel = new JLabel(name, JLabel.CENTER);
-                nameLabel.setForeground(active ? Color.YELLOW : Color.WHITE);
+                if(active){
+                    nameLabel.setForeground(Color.YELLOW);
+                }else{
+                    nameLabel.setForeground(Color.WHITE);
+                }
                 JLabel cardLabel = new JLabel();
                 cardLabel.setHorizontalAlignment(JLabel.CENTER);
                 cardLabel.setVerticalAlignment(JLabel.CENTER);
                 if (cardImages != null) {
                     try {
-                        java.awt.image.BufferedImage image = faceUp && value > 0 && !suit.isEmpty()
-                                ? cardImages.getFace(new Card(suit, value))
-                                : cardImages.getBack();
+                        java.awt.image.BufferedImage image;
+                        // Le carte coperte usano il dorso; le altre mostrano il volto ritagliato.
+                        if(faceUp && value > 0 && !suit.isEmpty()){
+                            image = cardImages.getFace(new Card(suit, value));
+                        }else{
+                            image = cardImages.getBack();
+                        }
+                        //riadatta la scala dell'immagine e la imposta come icona del label
                         cardLabel.setIcon(new ImageIcon(image.getScaledInstance(62, 108, Image.SCALE_SMOOTH)));
                     } catch (IllegalArgumentException e) {
                         cardLabel.setText("Carta");
@@ -627,6 +721,7 @@ public class ClientGUI extends JFrame {
             repaint();
         }
 
+        /** Cerca un giocatore in un elenco usando il suo ID. */
         private GamePlayer find(List<GamePlayer> source, int id) {
             for (GamePlayer player : source) {
                 if (player.id == id) {
@@ -637,6 +732,7 @@ public class ClientGUI extends JFrame {
         }
 
         @Override
+        /** Disegna il piano verde del tavolo dietro alle schede dei partecipanti. */
         protected void paintComponent(Graphics graphics) {
             super.paintComponent(graphics);
             Graphics2D g2 = (Graphics2D) graphics.create();
@@ -654,6 +750,7 @@ public class ClientGUI extends JFrame {
         }
 
         @Override
+        /** Distribuisce le schede in modo uniforme lungo un'ellisse. */
         public void doLayout() {
             int count = getComponentCount();
             if (count == 0) {
@@ -672,6 +769,7 @@ public class ClientGUI extends JFrame {
         }
     }
 
+    /** Punto di ingresso alternativo per avviare direttamente la finestra client. */
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new ClientGUI().setVisible(true));
     }

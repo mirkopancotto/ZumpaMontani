@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Collections;
 
+/** Gestisce mazzo, turni, scambi, vite e conclusione della partita. */
 public class Game {
     private List<Player> players;
     private List<Card> deck = new ArrayList<>();
@@ -12,6 +13,7 @@ public class Game {
     private boolean gameOver;
     private Player winner;
 
+    /** Inizializza i partecipanti, assegna vite e mazziere e prepara il mazzo mescolato. */
     public Game(List<Player> players, int initialLives){
         this.players = new ArrayList<>(players);
 
@@ -22,23 +24,28 @@ public class Game {
             p.setSpectator(false);
             p.resetTimeOuts();
         }
+        //shifta verso sinistra in modo tale che il dealer giochi per ultimo
         Collections.rotate(this.players, -1);
         makeDeck();
         Collections.shuffle(deck);
     }
 
+    /** Restituisce una copia dell'elenco dei giocatori ancora in partita. */
     public List<Player> getPlayers(){
         return new ArrayList<>(players);
     }
 
+    /** Indica se la partita è terminata. */
     public boolean isGameOver(){
         return this.gameOver;
     }
 
+    /** Restituisce il vincitore, se già determinato. */
     public Player getWinner(){
         return this.winner;
     }
 
+    /** Costruisce un mazzo con i semi normali e le due carte speciali. */
     private void makeDeck() {
         for (int value = 1; value <= 10; value++) {
             deck.add(new Card("Bastoni", value));
@@ -50,6 +57,7 @@ public class Game {
         deck.add(new Card("Balotelli",11));
     }
 
+    /** Pesca la prima carta del mazzo e la rende coperta. */
     public synchronized Card drawCard(){
         if(deck.isEmpty()){
             return null;
@@ -59,6 +67,7 @@ public class Game {
         return card;
     }
 
+    /** Distribuisce una carta a ogni giocatore ancora attivo. */
     public synchronized boolean dealCards(){
         for(Player p : players){
             p.setCard(drawCard());
@@ -66,6 +75,7 @@ public class Game {
         return true;
     }
 
+    /** Sposta il ruolo di mazziere al giocatore successivo e azzera l'indice del turno. */
     public synchronized void shiftDealer(){
         if(players.size()<2){
             return;
@@ -77,6 +87,7 @@ public class Game {
         currentTurnIndex=0;
     }
 
+    /** Restituisce il giocatore di turno corrente, se l'indice è valido. */
     public synchronized Player getCurrentPlayer(){
         if(currentTurnIndex<0 || currentTurnIndex>=players.size()){
             return null;
@@ -84,6 +95,7 @@ public class Game {
         return players.get(currentTurnIndex);
     }
 
+    /** Restituisce il prossimo destinatario dello scambio, se non è il mazziere. */
     public synchronized Player getNextPlayer(){
         Player currentPlayer=getCurrentPlayer();
         if(currentPlayer==null || currentPlayer.isDealer()){
@@ -95,6 +107,7 @@ public class Game {
         return null;
     }
 
+    /** Passa al giocatore successivo quando esiste e la partita è ancora attiva. */
     public synchronized boolean advanceTurn(){
         if(gameOver || currentTurnIndex>=players.size()-1){
             return false;
@@ -103,8 +116,8 @@ public class Game {
         return true;
     }
 
+    /** Esegue HIT: applica blocchi e salti delle carte speciali oppure scambia la carta. */
     public synchronized String change(){
-        //TODO add special cards rules
         if(gameOver || players.size()<2){
             return null;
         }
@@ -182,6 +195,7 @@ public class Game {
         return "SWAPPED";
     }
 
+    /** Rimette nel mazzo le carte usate, passa il mazziere e distribuisce la mano nuova. */
     private void prepareNextHand(){
         for(Player p:players){
             deck.add(p.getCard());
@@ -198,6 +212,7 @@ public class Game {
         dealCards();
     }
 
+    /** Rimuove dalla partita chi ha finito le vite o è stato messo spettatore. */
     public synchronized void deadPlayers(){
         List<Player> deadPlayers = new ArrayList<>();
         for(Player p:players){
@@ -220,6 +235,7 @@ public class Game {
         }
     }
 
+    /** Valuta le carte, sottrae le vite dovute, elimina giocatori e avvia la mano seguente. */
     public synchronized void finishHand(){
         if(gameOver || players.size()<2){
             return;
@@ -236,6 +252,7 @@ public class Game {
 
         //get lower/higher value
         for(Player p: players){
+            //carta speciale
             if(p.getCard().getValue()>10){
                 continue;
             }
@@ -258,6 +275,7 @@ public class Game {
 
         List<Player> loosers = new ArrayList<>();
         boolean balotelliPresent = false;
+        //balotelli perde a prescindere
         for(Player p : players){
             if(p.getCard().getSuit().equals("Balotelli")){
                 loosers.add(p);
@@ -266,11 +284,11 @@ public class Game {
             }
         }
 
-        //Balotelli is the only player who loses a life this hand.
+        // Balotelli è l'unico a perdere una vita, indipendentemente dal confronto dei valori.
         if(!balotelliPresent){
             boolean specialGroupFound = false;
 
-            //more players with the same card
+            // Conta quante carte hanno lo stesso valore per applicare le regole dei pareggi.
             for (Player p : players) {
                 int value = p.getCard().getValue();
                 int count = 0;
@@ -280,7 +298,7 @@ public class Game {
                         count++;
                     }
                 }
-                //3 same cards - loser = dealer
+                // Con tre carte uguali perde il mazziere, salvo la protezione di San Carlo.
                 if (count == 3) {
                     specialGroupFound=true;
                     for (Player candidate : players) {
@@ -293,7 +311,7 @@ public class Game {
                         }
                     }
                 }
-                //4 same cards - loser=everybody except the same 4
+                // Con quattro carte uguali perdono gli altri giocatori, salvo San Carlo.
                 if (count == 4) {
                     specialGroupFound=true;
                     for (Player candidate : players) {
@@ -308,7 +326,7 @@ public class Game {
             }
 
             if(!specialGroupFound){
-                //normal ending
+                // Se non si applica una regola speciale, perde chi ha il valore più basso.
                 if(lowest.size()==1){
                     loosers.add(lowest.get(0));
                 }

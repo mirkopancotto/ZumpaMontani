@@ -6,14 +6,13 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
-import java.util.ArrayList;
 import java.util.List;
 
 import Model.Player;
 import Model.Room;
 import Model.Card;
-import Model.Game;
 
+/** Gestisce in un thread la comunicazione TCP con un singolo client. */
 public class ClientHandler extends Thread {
 
     private Socket socket;
@@ -22,21 +21,28 @@ public class ClientHandler extends Thread {
     private BufferedWriter out;
     private Lobby lobby;
 
-
+    /** Prepara il gestore associandolo alla connessione e alla lobby condivisa. */
     public ClientHandler(Socket socket,int ID, Lobby lobby) {
         this.socket = socket;
         this.ID=ID;
         this.lobby=lobby;
     }
 
+    /** Restituisce l'ID del client gestito da questo thread. */
     public int getID(){
         return this.ID;
     }
 
+    /** Pulisce un campo prima di inserirlo in una riga del protocollo separata da ';'. */
     private String safeProtocolValue(String value){
-        return value == null ? "" : value.trim().replace(';', ' ');
+        // I valori nulli o con il delimitatore del protocollo non devono rompere i messaggi.
+        if(value == null){
+            return "";
+        }
+        return value.trim().replace(';', ' ');
     }
 
+    /** Invia una singola riga al client in modo sicuro rispetto agli altri invii. */
     public synchronized void send(String messaggio){
         try{
             out.write(messaggio);
@@ -47,6 +53,7 @@ public class ClientHandler extends Thread {
         }
     }
 
+    /** Invia un gruppo di righe consecutive e scarica il flusso una sola volta. */
     public synchronized void sendBatch(List<String> messaggi){
         try{
             for(String messaggio : messaggi){
@@ -60,10 +67,10 @@ public class ClientHandler extends Thread {
     }
 
     @Override
+    /** Registra il client, riceve i comandi e rimuove le sue risorse alla disconnessione. */
     public void run() {
 
         try {
-            //TODO add timeoutkick: after 3 times a player is AFK set him to spectator (default choice: cardValue<4 -> CHANGE)
             in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
             out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream()));
 
@@ -78,6 +85,7 @@ public class ClientHandler extends Thread {
                 String command=parts[0];
                 switch(command){
                     case "GET_ROOMS":{
+                        // Il client delimita la risposta con BEGIN/END per ricostruire la lista.
                         send("ROOMS_BEGIN");
                         for(Room r : lobby.getRooms()){
                             String hostName = safeProtocolValue(r.getHost().getName());
@@ -89,6 +97,7 @@ public class ClientHandler extends Thread {
                     }
 
                     case "GET_ROOM_PLAYERS":{
+                        // Restituisce i nomi e indica host e client richiedente per aggiornare la GUI.
                         Room room = lobby.getRoomOfPlayer(ID);
                         if(room == null){
                             send("Error: you are not in a room");
@@ -108,6 +117,7 @@ public class ClientHandler extends Thread {
                     break;
 
                     case "GET_PLAYERS":{
+                        // Comando diagnostico che elenca gli ID registrati nella lobby.
                         String players="Giocatori connessi: ";
                         for(Player p : lobby.getPlayers()){
                             players+=p.getID();
@@ -118,6 +128,7 @@ public class ClientHandler extends Thread {
                     }
 
                     case "CREATE_ROOM":{
+                        // Convalida i parametri, registra l'host e notifica lobby e stanza.
                         if(parts.length != 4){
                             send("Error: the format must be CREATE_ROOM;maxPlayers;initialLives;username");
                             break;
@@ -155,6 +166,7 @@ public class ClientHandler extends Thread {
                     }
 
                     case "JOIN_ROOM" :{
+                        // Cerca la stanza tramite l'ID dell'host e aggiunge il richiedente.
                         if(parts.length!=3){
                             send("Error: the format must be JOIN_ROOM;roomHostID;username");
                             break;
@@ -191,6 +203,7 @@ public class ClientHandler extends Thread {
                     break;
                     }
                     case "EXIT_ROOM":{
+                        // L'uscita dell'host chiude la stanza; gli altri rimuovono solo se stessi.
                         if (parts.length != 1) {
                             send("Error: use EXIT_ROOM without parameters");
                             break;
@@ -214,6 +227,7 @@ public class ClientHandler extends Thread {
                     break;
                     }
                     case "START_GAME":{
+                        // Solo l'host può avviare la partita; poi si inviano dealer, vite e carte.
                         if (parts.length != 1) {
                             send("Error: use START_GAME without parameters");
                             break;
@@ -244,6 +258,7 @@ public class ClientHandler extends Thread {
                     }
 
                     case "GET_CARD": {
+                        // Il client può richiedere soltanto la propria carta.
                         if (parts.length != 1) {
                             send("Error: use GET_CARD without parameters");
                             break;
@@ -263,6 +278,7 @@ public class ClientHandler extends Thread {
                     }
 
                     case "STAY":{
+                        // Verifica il turno e, se agisce il dealer, rivela e conclude la mano.
                         if (parts.length != 1) {
                             send("Error: use GET_CARD without parameters");
                             break;
@@ -302,6 +318,7 @@ public class ClientHandler extends Thread {
                     }
 
                     case "HIT":{
+                        // Esegue il cambio, comunica gli eventuali blocchi e pubblica il nuovo stato.
                         if (parts.length != 1) {
                             send("Error: use HIT without parameters");
                             break;
@@ -329,6 +346,10 @@ public class ClientHandler extends Thread {
                         if(result!= null){
                             player.resetTimeOuts();
                         }
+                        if(result.startsWith("BLOCKED") || result.startsWith("JUMP")){
+                            Server.broadcastToRoom(room,
+                                    "Player " + player.getName() + " ha provato a cambiare la carta");
+                        }
                         if(result.equals("SWAPPED")){
                             send("Changed with card: " + player.getCard().toString());
                         }else if(result.equals("SWAPPED_DECK") && isDealer){
@@ -339,10 +360,6 @@ public class ClientHandler extends Thread {
                             for(Player p: room.getPlayers()){
                                 Server.sendToPlayer(p.getID(), "Remaining lives: " + p.getLives());
                             }
-                        }else if(result.startsWith("BLOCKED")){
-                            send(result);
-                        }else if(result.startsWith("JUMP BLOCKED")){
-                            send(result);
                         }else if(result.equals("JUMP_DECK")){
                             send("Changed with the deck: "+player.getCard().toString());
                         }else if(result.equals("JUMP_SWAPPED")){
@@ -359,6 +376,7 @@ public class ClientHandler extends Thread {
         } catch (IOException e) {
             System.out.println("Error client " + ID + "\n");
         } finally {
+            // Alla chiusura della connessione libera eventuali stanze e rimuove il giocatore.
             System.out.println("Client " + this.ID + " disconnesso\n");
             for(Room r : lobby.getRooms()){
                 if(r.getHost().getID()==ID){
