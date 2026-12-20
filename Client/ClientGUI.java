@@ -1,6 +1,7 @@
 package Client;
 
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.Ellipse2D;
@@ -40,8 +41,6 @@ public class ClientGUI extends JFrame {
     private final JList<String> playerList = new JList<>(playerModel);
     /** Area di testo per notifiche e messaggi della partita. */
     private final JTextArea messages = new JTextArea(5, 50);
-    /** Stato testuale della connessione al server. */
-    private final JLabel connectionStatus = new JLabel("Connessione in corso...");
     /** Pulsante di avvio, abilitato solo per l'host nella stanza. */
     private final JButton startButton = new JButton("Inizia partita");
     /** Comando per tentare lo scambio della carta. */
@@ -63,6 +62,8 @@ public class ClientGUI extends JFrame {
     private boolean connectionAttemptInProgress;
     /** Attende che la breve animazione di rivelazione finisca prima di tornare alla stanza. */
     private boolean gameOverPending;
+    /** Testo del risultato finale, mostrato durante la rivelazione conclusiva. */
+    private String gameResultText;
     /** Identificativo assegnato dal server a questo client. */
     private int clientID = -1;
     /** Identificativo del giocatore che deve agire nel turno corrente. */
@@ -89,7 +90,6 @@ public class ClientGUI extends JFrame {
         screens.add(createLobbyScreen(), "lobby");
         screens.add(createRoomScreen(), "room");
         screens.add(createGameScreen(), "game");
-        add(connectionStatus, BorderLayout.NORTH);
         add(screens, BorderLayout.CENTER);
         add(createMessagesPanel(), BorderLayout.SOUTH);
 
@@ -206,10 +206,7 @@ public class ClientGUI extends JFrame {
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(newSocket.getOutputStream()));
                 socket = newSocket;
                 out = writer;
-                SwingUtilities.invokeLater(() -> {
-                    connectionStatus.setText("Connesso al server");
-                    refreshRooms();
-                });
+                SwingUtilities.invokeLater(() -> refreshRooms());
 
                 String line;
                 while ((line = in.readLine()) != null) {
@@ -222,7 +219,6 @@ public class ClientGUI extends JFrame {
             } finally {
                 closeConnection();
                 connectionAttemptInProgress = false;
-                SwingUtilities.invokeLater(() -> connectionStatus.setText("Disconnesso"));
             }
         }, "client-gui-connection");
         connectionThread.setDaemon(true);
@@ -231,18 +227,22 @@ public class ClientGUI extends JFrame {
 
     /** Interpreta i messaggi del protocollo e aggiorna la schermata appropriata. */
     private void handleServerMessage(String message) {
+        //assegnazione ID al client
         if (message.startsWith("CLIENT_ID;")) {
             try {
                 clientID = Integer.parseInt(message.substring("CLIENT_ID;".length()));
             } catch (NumberFormatException e) {
                 appendMessage("ID client non valido.");
             }
+          //inizio elenco stanze
         } else if (message.equals("ROOMS_BEGIN")) {
             roomModel.clear();
+          //inizio elenco players
         } else if (message.equals("ROOM_PLAYERS_BEGIN")) {
             playerModel.clear();
             currentPlayerIsHost = false;
             startButton.setEnabled(false);
+          //informazioni della stanza
         } else if (message.startsWith("ROOM;")) {
             String[] parts = message.split(";", 6);
             if (parts.length == 6) {
@@ -254,6 +254,7 @@ public class ClientGUI extends JFrame {
                     appendMessage("Risposta stanza non valida: " + message);
                 }
             }
+          //informazioni di un player
         } else if (message.startsWith("ROOM_PLAYER;")) {
             String[] parts = message.split(";", 4);
             if (parts.length == 4) {
@@ -268,27 +269,33 @@ public class ClientGUI extends JFrame {
                     startButton.setEnabled(currentPlayerIsHost);
                 }
             }
+          //fine elenco stanze
         } else if (message.equals("ROOMS_END")) {
             if (roomModel.isEmpty()) {
                 roomModel.addElement(RoomEntry.empty());
             }
+          //fine elenco players
         } else if (message.equals("ROOM_PLAYERS_END")) {
             if (playerModel.isEmpty()) {
                 playerModel.addElement("Nessun giocatore nella stanza");
             }
+          //flag ingresso in una stanza
         } else if (message.equals("ROOM_JOINED")) {
             inRoom = true;
             currentPlayerIsHost = false;
             playerModel.clear();
             startButton.setEnabled(false);
             cardLayout.show(screens, "room");
+          //flag variazione della stanza corrente
         } else if (message.equals("ROOM_UPDATED")) {
             if (inRoom) {
                 playerModel.clear();
                 currentPlayerIsHost = false;
                 startButton.setEnabled(false);
+                //richiesta player della stanza corrente
                 send("GET_ROOM_PLAYERS");
             }
+          //stanza abbandonata o chiusa
         } else if (message.equals("ROOM_LEFT") || message.equals("ROOM_CLOSED")) {
             inRoom = false;
             currentPlayerIsHost = false;
@@ -296,18 +303,22 @@ public class ClientGUI extends JFrame {
             startButton.setEnabled(false);
             cardLayout.show(screens, "lobby");
             refreshRooms();
+          //flag variazione delle stanze
         } else if (message.equals("ROOMS_UPDATED")) {
             if (!inRoom) {
                 refreshRooms();
             }
+          //flag inizio partita
         } else if (message.equals("GAME_STARTED")) {
             startButton.setEnabled(false);
             gamePlayers.clear();
             handRevealPlayers.clear();
+            gameResultText = null;
             gameTable.setGamePlayers(gamePlayers, -1);
             turnStatus.setText("Partita iniziata");
             cardLayout.show(screens, "game");
             appendMessage("La partita è iniziata.");
+          //inizio elenco informazioni stato partita e giocatore di turno
         } else if (message.startsWith("GAME_STATE_BEGIN;")) {
             try {
                 currentPlayerID = Integer.parseInt(message.substring("GAME_STATE_BEGIN;".length()));
@@ -315,6 +326,7 @@ public class ClientGUI extends JFrame {
             } catch (NumberFormatException e) {
                 appendMessage("Stato della partita non valido.");
             }
+          //dati di un giocatore in partita
         } else if (message.startsWith("GAME_PLAYER;")) {
             String[] parts = message.split(";", 8);
             if (parts.length == 8) {
@@ -326,8 +338,10 @@ public class ClientGUI extends JFrame {
                     appendMessage("Dati giocatore non validi: " + message);
                 }
             }
+          //inizio elenco carte da rivelare
         } else if (message.equals("HAND_REVEAL_BEGIN")) {
             handRevealPlayers.clear();
+          //giocatore e carta rivelata
         } else if (message.startsWith("HAND_CARD;")) {
             String[] parts = message.split(";", 7);
             if (parts.length == 7) {
@@ -339,6 +353,7 @@ public class ClientGUI extends JFrame {
                     appendMessage("Carta rivelata non valida: " + message);
                 }
             }
+          //fine elenco carte da rivelare
         } else if (message.equals("HAND_REVEAL_END")) {
             gameTable.showHandReveal(handRevealPlayers);
             if (handRevealTimer != null) {
@@ -352,6 +367,7 @@ public class ClientGUI extends JFrame {
             });
             handRevealTimer.setRepeats(false);
             handRevealTimer.start();
+          //flag fine partita
         } else if (message.equals("GAME_OVER")) {
             hitButton.setEnabled(false);
             stayButton.setEnabled(false);
@@ -359,12 +375,15 @@ public class ClientGUI extends JFrame {
             if (handRevealTimer == null || !handRevealTimer.isRunning()) {
                 returnToRoom();
             }
+          //fine elenco informazioni stato partita
         } else if (message.equals("GAME_STATE_END")) {
             gameTable.setGamePlayers(gamePlayers, currentPlayerID);
             GamePlayer current = findGamePlayer(currentPlayerID);
             boolean myTurn = currentPlayerID >= 0 && currentPlayerID == clientID;
-            // Il messaggio distingue il proprio turno, una mano conclusa e il turno altrui.
-            if(myTurn){
+            // Dopo GAME_OVER conserva il risultato invece di sovrascriverlo con lo stato senza turno.
+            if (gameOverPending && gameResultText != null) {
+                turnStatus.setText(gameResultText);
+            } else if(myTurn){
                 turnStatus.setText("È il tuo turno");
             }else if(current == null){
                 turnStatus.setText("Mano terminata");
@@ -373,6 +392,12 @@ public class ClientGUI extends JFrame {
             }
             hitButton.setEnabled(myTurn);
             stayButton.setEnabled(myTurn);
+        } else if (message.startsWith("Game ended - The winner is ")) {
+            gameResultText = "Vincitore: " + message.substring("Game ended - The winner is ".length()).trim();
+            turnStatus.setText(gameResultText);
+        } else if (message.equals("Game ended without a winner")) {
+            gameResultText = "Partita terminata senza vincitore";
+            turnStatus.setText(gameResultText);
         } else {
             appendMessage(message);
         }
@@ -411,7 +436,7 @@ public class ClientGUI extends JFrame {
         if (room.isPlaceholder()) {
             return;
         }
-        if (room.isStarted() || room.getPlayers() >= room.getMaxPlayers()) {
+        if (room.isStarted() || room.getPlayers() >= room.getMaxPlayers()){
             showMessage("Questa stanza non è più disponibile.");
             refreshRooms();
             return;
@@ -693,7 +718,7 @@ public class ClientGUI extends JFrame {
                 cardLabel.setVerticalAlignment(JLabel.CENTER);
                 if (cardImages != null) {
                     try {
-                        java.awt.image.BufferedImage image;
+                        BufferedImage image;
                         // Le carte coperte usano il dorso; le altre mostrano il volto ritagliato.
                         if(faceUp && value > 0 && !suit.isEmpty()){
                             image = cardImages.getFace(new Card(suit, value));
@@ -715,6 +740,7 @@ public class ClientGUI extends JFrame {
                 seat.add(nameLabel, BorderLayout.NORTH);
                 seat.add(cardLabel, BorderLayout.CENTER);
                 seat.add(livesLabel, BorderLayout.SOUTH);
+                //aggiunge la postazione al gameTablePanel
                 add(seat);
             }
             revalidate();
